@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hotel Campus</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 16px; background: #f4f5f7; }
+  section { background: #fff; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  input, select, button { padding: 8px; margin: 4px 0; }
+  button { cursor: pointer; }
+  .oculto { display: none; }
+  #mensaje { position: sticky; top: 0; padding: 8px; background: #fff3cd; }
+  label { display: block; }
+</style>
+</head>
+<body>
+<h1>Hotel Campus</h1>
+<p id="mensaje" class="oculto"></p>
+
+<div id="acceso">
+  <section>
+    <h2>Iniciar sesión</h2>
+    <form id="fLogin">
+      <input name="email" type="email" placeholder="Correo" required>
+      <input name="password" type="password" placeholder="Contraseña" required>
+      <button>Entrar</button>
+    </form>
+  </section>
+  <section>
+    <h2>Registrarse</h2>
+    <form id="fRegistro">
+      <input name="nombre" placeholder="Nombre" required>
+      <input name="numero" placeholder="Teléfono" maxlength="10" required>
+      <input name="email" type="email" placeholder="Correo" required>
+      <input name="password" type="password" placeholder="Contraseña (mínimo 12)" minlength="12" required>
+      <button>Crear cuenta</button>
+    </form>
+  </section>
+</div>
+
+<div id="app" class="oculto">
+  <button id="salir">Cerrar sesión</button>
+
+  <section>
+    <h2>Nueva reserva</h2>
+    <form id="fReserva">
+      <label class="soloAdmin">Cliente <select name="clienteId" id="selCliente"></select></label>
+      <label>Atiende <select name="empleadoId" id="selEmpleado" required></select></label>
+      <label>Ingreso <input name="fechaIngreso" type="date" required></label>
+      <label>Salida <input name="fechaSalida" type="date" required></label>
+      <p>Habitaciones:</p>
+      <div id="habitaciones"></div>
+      <button>Reservar</button>
+    </form>
+  </section>
+
+  <section>
+    <h2 id="tituloReservas">Mis reservas</h2>
+    <ul id="reservas"></ul>
+  </section>
+
+  <div class="soloAdmin">
+    <section>
+      <h2>Nuevo tipo de habitación</h2>
+      <form id="fTipo"><input name="nombre" placeholder="Nombre" required> <button>Guardar</button></form>
+    </section>
+    <section>
+      <h2>Nueva habitación</h2>
+      <form id="fHabitacion">
+        <input name="numero" placeholder="Número" required>
+        <select name="tipoId" id="selTipo" required></select>
+        <input name="camas" type="number" min="1" placeholder="Camas" required>
+        <input name="precio" type="number" min="1" placeholder="Precio por noche" required>
+        <button>Guardar</button>
+      </form>
+    </section>
+    <section>
+      <h2>Nuevo empleado</h2>
+      <form id="fEmpleado"><input name="nombre" placeholder="Nombre" required> <button>Guardar</button></form>
+    </section>
+    <section>
+      <h2>Clientes</h2>
+      <ul id="clientes"></ul>
+    </section>
+  </div>
+</div>
+
+<script>
+let token = null;
+let esAdmin = false;
+const $ = id => document.getElementById(id);
+
+function avisar(texto) {
+  $('mensaje').textContent = texto;
+  $('mensaje').classList.remove('oculto');
+}
+
+// Todas las llamadas a la API pasan por aquí
+async function api(ruta, metodo = 'GET', datos) {
+  const headers = {};
+  if (token) headers['Authorization'] = 'Bearer ' + token;   // enviamos el JWT
+  if (datos) headers['Content-Type'] = 'application/json';
+  const r = await fetch('/api' + ruta, { method: metodo, headers, body: datos ? JSON.stringify(datos) : undefined });
+  const texto = await r.text();
+  const cuerpo = texto ? JSON.parse(texto) : null;
+  if (!r.ok) throw new Error((cuerpo && cuerpo.detail) || 'Error ' + r.status);
+  return cuerpo;
+}
+
+function alEnviar(idForm, accion) {
+  $(idForm).addEventListener('submit', async e => {
+    e.preventDefault();
+    const datos = Object.fromEntries(new FormData(e.target));
+    try { await accion(datos, e.target); } catch (error) { avisar(error.message); }
+  });
+}
+
+function llenarSelect(id, lista) {
+  $(id).replaceChildren(...lista.map(x => new Option(x.nombre, x.id)));
+}
+
+function item(texto) {
+  const li = document.createElement('li');
+  li.textContent = texto;
+  return li;
+}
+
+async function cargar() {
+  const habitaciones = await api('/habitaciones');
+  $('habitaciones').replaceChildren(...habitaciones.map(h => {
+    const label = document.createElement('label');
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.value = h.id;
+    label.append(check, ` ${h.numero} - ${h.tipo} - ${h.camas} camas - $${h.precio} por noche`);
+    return label;
+  }));
+  llenarSelect('selEmpleado', await api('/empleados'));
+
+  const reservas = await api(esAdmin ? '/reservas' : '/reservas/mias');
+  $('tituloReservas').textContent = esAdmin ? 'Todas las reservas' : 'Mis reservas';
+  $('reservas').replaceChildren(...reservas.map(r => item(
+    `#${r.id} ${r.nombreCliente}: ${r.fechaIngreso} a ${r.fechaSalida}, habitación ` +
+    r.detalles.map(d => d.numeroHabitacion).join(', ') +
+    ` | subtotal $${r.subtotal}, descuento $${r.descuento}, total $${r.total}`)));
+
+  if (esAdmin) {
+    llenarSelect('selTipo', await api('/tipos'));
+    const clientes = await api('/clientes');
+    llenarSelect('selCliente', clientes);
+    $('clientes').replaceChildren(...clientes.map(c => {
+      const li = item(`${c.nombre} (${c.correo}) ${c.vip ? '⭐ VIP ' : ''}`);
+      const boton = document.createElement('button');
+      boton.textContent = c.vip ? 'Quitar VIP' : 'Hacer VIP';
+      boton.onclick = async () => {
+        try { await api(`/clientes/${c.id}/vip?valor=${!c.vip}`, 'PUT'); await cargar(); }
+        catch (error) { avisar(error.message); }
+      };
+      li.append(boton);
+      return li;
+    }));
+  }
+}
+
+alEnviar('fRegistro', async (datos, form) => {
+  await api('/auth/registro', 'POST', datos);
+  form.reset();
+  avisar('Cuenta creada. Ahora inicia sesión.');
+});
+
+alEnviar('fLogin', async (datos, form) => {
+  const r = await api('/auth/login', 'POST', datos);
+  token = r.accessToken;
+  // El JWT trae el rol en su parte central
+  const parte = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+  esAdmin = JSON.parse(atob(parte)).roles.includes('ADMIN');
+  form.reset();
+  document.querySelectorAll('.soloAdmin').forEach(el => el.classList.toggle('oculto', !esAdmin));
+  $('acceso').classList.add('oculto');
+  $('app').classList.remove('oculto');
+  avisar('Sesión iniciada como ' + (esAdmin ? 'ADMIN' : 'CLIENTE'));
+  await cargar();
+});
+
+alEnviar('fReserva', async datos => {
+  const ids = [...document.querySelectorAll('#habitaciones input:checked')].map(c => Number(c.value));
+  if (!ids.length) return avisar('Elige al menos una habitación');
+  await api('/reservas', 'POST', {
+    clienteId: esAdmin ? Number(datos.clienteId) : null,
+    empleadoId: Number(datos.empleadoId),
+    fechaIngreso: datos.fechaIngreso,
+    fechaSalida: datos.fechaSalida,
+    habitacionIds: ids
+  });
+  avisar('Reserva creada');
+  await cargar();
+});
+
+for (const [form, ruta] of [['fTipo', '/tipos'], ['fHabitacion', '/habitaciones'], ['fEmpleado', '/empleados']]) {
+  alEnviar(form, async (datos, f) => {
+    await api(ruta, 'POST', datos);
+    f.reset();
+    avisar('Guardado');
+    await cargar();
+  });
+}
+
+$('salir').onclick = () => location.reload();
+</script>
+</body>
+</html>
